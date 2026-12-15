@@ -400,8 +400,6 @@ python3 server/evaluation/run_benchmark.py --strategy fixed --dataset server/eva
 codemind/
 ├── .gitignore
 ├── docker-compose.yml              # Multi-container orchestration (FastAPI, Next.js, Mongo, Chroma)
-├── paper.tex                       # IEEE conference research paper LaTeX source
-├── paper.pdf                       # Compiled research manuscript
 ├── PROJECT_DEVELOPMENT.md          # Internal developer standards & architecture specification
 │
 ├── benchmark results/              # Verified empirical benchmark artifacts
@@ -486,16 +484,15 @@ pytest tests/integration
 
 ## Research Paper & Citation
 
-If you use CodeMind in academic research, benchmark studies, or software engineering tools, please cite our paper:
+The paper on this work was submitted to ICACCP 2027 and is **under review**. It has not been accepted or published. Until there is a decision, please cite it as an unpublished manuscript:
 
 ```bibtex
-@inproceedings{codemind2026,
-  author    = {Dainwi Kumar and Bhagyashree Patel and Ranjith M},
-  title     = {CodeMind: AST-Aware Retrieval-Augmented Generation for Code Question Answering},
-  booktitle = {Proceedings of the International Conference on Software Engineering and Artificial Intelligence},
-  year      = {2026},
-  publisher = {IEEE},
-  address   = {Greater Noida, India}
+@unpublished{codemind2026,
+  author = {Dainwi Kumar and Bhagyashree Patel and Ranjith M},
+  title  = {CodeMind: AST-Aware Retrieval-Augmented Generation for Code Question Answering},
+  note   = {Submitted to ICACCP 2027, under review},
+  year   = {2026},
+  url    = {https://github.com/iamdainwi/codemind}
 }
 ```
 
