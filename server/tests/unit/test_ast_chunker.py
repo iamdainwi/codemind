@@ -3,7 +3,6 @@ tests/unit/test_ast_chunker.py
 Unit tests verifying AST-aware code chunking via tree-sitter.
 Provides critical evidence that AST chunking preserves semantic units.
 """
-import pytest
 from pipeline.chunkers.ast_chunker import ASTChunker
 from pipeline.chunkers.fixed_chunker import FixedChunker
 
@@ -59,3 +58,37 @@ def test_syntax_error_fallback():
     malformed_code = "def unclosed_function("
     chunks = ASTChunker().chunk(malformed_code, "broken.py")
     assert len(chunks) >= 1
+
+
+def test_repeated_names_keep_distinct_stable_ids():
+    source = "def f(): pass\ndef f(): pass\ndef f(): pass\n"
+    chunks = ASTChunker().chunk(source, "a.py")
+    assert [c.chunk_id for c in chunks] == ["a.py::f", "a.py::f#2", "a.py::f#3"]
+    assert all(c.qualified_name == "f" for c in chunks)
+
+
+def test_decorated_definitions_keep_names_and_decorators():
+    source = """@cache
+def f(): pass
+@dataclass
+class A:
+    @property
+    def value(self): return 1
+    @value.setter
+    def value(self, v): pass
+"""
+    chunks = ASTChunker().chunk(source, "a.py")
+    assert [(c.node_type, c.qualified_name) for c in chunks] == [
+        ("function", "f"), ("class", "A"), ("method", "A.value"), ("method", "A.value")
+    ]
+    assert len({c.chunk_id for c in chunks}) == 4
+    assert all(c.content.startswith("@") for c in chunks)
+    assert chunks[-1].start_line == 7
+
+
+def test_module_preserves_spacing_and_line_metadata():
+    source = "x = 'π'\n\ny = 2; z = 3\n"
+    chunk, = ASTChunker().chunk(source, "a.py")
+    assert chunk.content == source.rstrip()
+    assert chunk.end_line == chunk.metadata["end_line"] == 3
+    assert chunk.qualified_name == ""

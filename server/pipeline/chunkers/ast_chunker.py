@@ -13,10 +13,10 @@ A class body is one chunk; each method within it is also a separate chunk.
 This is the strategy being validated against fixed-window chunking.
 """
 import logging
-from typing import List
+from collections import Counter
 
 import tree_sitter_python as tspython
-from tree_sitter import Language, Parser, Node
+from tree_sitter import Language, Node, Parser
 
 from pipeline.chunkers.base import BaseChunker, Chunk
 
@@ -49,7 +49,7 @@ class ASTChunker(BaseChunker):
     6. Fallback: if parsing fails, the entire file is a single "module" chunk.
     """
 
-    def chunk(self, source_code: str, file_path: str) -> List[Chunk]:
+    def chunk(self, source_code: str, file_path: str) -> list[Chunk]:
         """
         Parse source_code and return semantically meaningful chunks.
         Deterministic — same input always produces same output.
@@ -57,11 +57,12 @@ class ASTChunker(BaseChunker):
         if not source_code.strip():
             return []
 
-        chunks: List[Chunk] = []
+        chunks: list[Chunk] = []
 
         try:
             parser = _get_parser()
-            tree = parser.parse(source_code.encode("utf-8"))
+            source = source_code.encode("utf-8")
+            tree = parser.parse(source)
             root = tree.root_node
 
             if root.has_error:
@@ -70,74 +71,52 @@ class ASTChunker(BaseChunker):
                 )
                 return self._fallback_chunk(source_code, file_path)
 
-            lines = source_code.splitlines(keepends=True)
-            chunk_index = 0
-
+            module_start = None
             for node in root.children:
-                if node.type == "function_definition":
-                    chunk = self._node_to_chunk(
-                        node, source_code, file_path, "function", chunk_index
-                    )
-                    chunks.append(chunk)
-                    chunk_index += 1
+                definition = self._definition(node)
+                if definition.type not in ("function_definition", "class_definition"):
+                    if module_start is None:
+                        module_start = node
+                    module_end = node
+                    continue
 
-                elif node.type == "class_definition":
-                    # Class-level chunk (includes the full class body)
-                    class_chunk = self._node_to_chunk(
-                        node, source_code, file_path, "class", chunk_index
-                    )
-                    chunks.append(class_chunk)
-                    chunk_index += 1
+                if module_start is not None:
+                    chunks.append(self._node_to_chunk(
+                        module_start, source, file_path, "module", len(chunks), end=module_end
+                    ))
+                    module_start = None
 
-                    # Additional per-method chunks for fine-grained retrieval
-                    class_name = self._get_identifier(node)
-                    for child in node.children:
-                        if child.type == "block":
-                            for method_node in child.children:
-                                if method_node.type == "function_definition":
-                                    method_chunk = self._node_to_chunk(
-                                        method_node,
-                                        source_code,
-                                        file_path,
-                                        "method",
-                                        chunk_index,
-                                        class_name=class_name,
-                                    )
-                                    chunks.append(method_chunk)
-                                    chunk_index += 1
+                kind = "class" if definition.type == "class_definition" else "function"
+                chunk = self._node_to_chunk(node, source, file_path, kind, len(chunks))
+                chunks.append(chunk)
+                if kind == "class":
+                    body = definition.child_by_field_name("body")
+                    for method in body.named_children:
+                        if self._definition(method).type == "function_definition":
+                            chunks.append(self._node_to_chunk(
+                                method, source, file_path, "method", len(chunks),
+                                class_name=chunk.qualified_name,
+                            ))
 
-                else:
-                    # Module-level statement (imports, assignments, etc.)
-                    # Group consecutive non-function/class nodes into one chunk
-                    if chunks and chunks[-1].node_type == "module":
-                        # Extend the last module chunk
-                        last = chunks[-1]
-                        extra = self._node_text(node, source_code)
-                        end_line = node.end_point[0] + 1
-                        chunks[-1] = Chunk(
-                            content=last.content + "\n" + extra,
-                            file_path=file_path,
-                            chunk_id=last.chunk_id,
-                            start_line=last.start_line,
-                            end_line=end_line,
-                            node_type="module",
-                            metadata=last.metadata,
-                        )
-                    else:
-                        module_chunk = self._node_to_chunk(
-                            node, source_code, file_path, "module", chunk_index
-                        )
-                        chunks.append(module_chunk)
-                        chunk_index += 1
+            if module_start is not None:
+                chunks.append(self._node_to_chunk(
+                    module_start, source, file_path, "module", len(chunks), end=module_end
+                ))
 
-        except Exception as exc:
-            logger.error(
-                "AST chunking failed for %s: %s. Using fallback.", file_path, exc
-            )
+        except Exception:
+            logger.exception("AST chunking failed for %s. Using fallback.", file_path)
             return self._fallback_chunk(source_code, file_path)
 
         if not chunks:
             return self._fallback_chunk(source_code, file_path)
+
+        # Keep existing IDs for first occurrences, including overloaded methods.
+        occurrences = Counter()
+        for chunk in chunks:
+            occurrences[chunk.chunk_id] += 1
+            count = occurrences[chunk.chunk_id]
+            if count > 1:
+                chunk.chunk_id += f"#{count}"
 
         return chunks
 
@@ -148,16 +127,19 @@ class ASTChunker(BaseChunker):
     def _node_to_chunk(
         self,
         node: Node,
-        source_code: str,
+        source: bytes,
         file_path: str,
         node_type: str,
         index: int,
         class_name: str | None = None,
+        end: Node | None = None,
     ) -> Chunk:
-        name = self._get_identifier(node)
+        end = end or node
+        identifier = self._definition(node).child_by_field_name("name") if node_type != "module" else None
+        name = identifier.text.decode("utf-8") if identifier else ""
         start_line = node.start_point[0] + 1
-        end_line = node.end_point[0] + 1
-        content = self._node_text(node, source_code)
+        end_line = end.end_point[0] + 1
+        content = source[node.start_byte:end.end_byte].decode("utf-8")
 
         # Build chunk_id following the project convention
         if class_name and node_type == "method":
@@ -189,23 +171,15 @@ class ASTChunker(BaseChunker):
         )
 
     @staticmethod
-    def _get_identifier(node: Node) -> str:
-        """Extract the name identifier from a function or class definition node."""
-        for child in node.children:
-            if child.type == "identifier":
-                return child.text.decode("utf-8")
-        return ""
+    def _definition(node: Node) -> Node:
+        """Inspect the wrapped definition while keeping decorators in the source span."""
+        if node.type == "decorated_definition":
+            return node.child_by_field_name("definition") or node
+        return node
 
-    @staticmethod
-    def _node_text(node: Node, source_code: str) -> str:
-        """Extract the raw source text for a node."""
-        start_byte = node.start_byte
-        end_byte = node.end_byte
-        return source_code.encode("utf-8")[start_byte:end_byte].decode("utf-8")
-
-    def _fallback_chunk(self, source_code: str, file_path: str) -> List[Chunk]:
+    def _fallback_chunk(self, source_code: str, file_path: str) -> list[Chunk]:
         """Return the entire file as a single module chunk."""
-        line_count = source_code.count("\n") + 1
+        line_count = source_code.count("\n") + int(not source_code.endswith("\n"))
         return [
             Chunk(
                 content=source_code,
@@ -214,6 +188,7 @@ class ASTChunker(BaseChunker):
                 start_line=1,
                 end_line=line_count,
                 node_type="module",
-                metadata={"file_path": file_path, "node_type": "module"},
+                metadata={"file_path": file_path, "node_type": "module",
+                          "start_line": 1, "end_line": line_count},
             )
         ]

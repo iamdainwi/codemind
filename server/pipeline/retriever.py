@@ -5,7 +5,7 @@ Returns ranked RetrievalResult objects for use in the RAG chain and eval module.
 """
 import logging
 from dataclasses import dataclass
-from typing import List, Literal
+from typing import Literal
 
 from core.chroma import get_collection
 from core.ollama import get_embeddings
@@ -29,7 +29,7 @@ def retrieve(
     repo_id: str,
     strategy: Literal["ast", "fixed"],
     k: int = 5,
-) -> List[RetrievalResult]:
+) -> list[RetrievalResult]:
     """
     Retrieve the top-k most relevant chunks for a query.
 
@@ -45,17 +45,19 @@ def retrieve(
     Returns:
         List of RetrievalResult, ordered by relevance (most relevant first).
     """
-    embeddings_model = get_embeddings()
-    query_vector = embeddings_model.embed_query(query)
-
     collection = get_collection(repo_id, strategy)
+    limit = min(k, collection.count())
+    if limit <= 0:
+        return []
+
+    query_vector = get_embeddings().embed_query(query)
     results = collection.query(
         query_embeddings=[query_vector],
-        n_results=min(k, collection.count()),
+        n_results=limit,
         include=["documents", "metadatas", "distances"],
     )
 
-    retrieval_results: List[RetrievalResult] = []
+    retrieval_results: list[RetrievalResult] = []
 
     if not results["ids"] or not results["ids"][0]:
         return retrieval_results
@@ -86,7 +88,7 @@ def retrieve(
     return retrieval_results
 
 
-def format_context(results: List[RetrievalResult]) -> str:
+def format_context(results: list[RetrievalResult]) -> str:
     """
     Format retrieved chunks into a single context string for the LLM prompt.
     Each chunk is prefixed with its file path and node type.

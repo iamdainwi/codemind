@@ -16,7 +16,6 @@ measured and quantified in tests/unit/test_fixed_chunker.py and
 tests/integration/test_retrieval_comparison.py.
 """
 import logging
-from typing import List
 
 from pipeline.chunkers.base import BaseChunker, Chunk
 
@@ -44,12 +43,12 @@ class FixedChunker(BaseChunker):
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
     ) -> None:
-        if chunk_overlap >= chunk_size:
-            raise ValueError("chunk_overlap must be smaller than chunk_size.")
+        if not 0 <= chunk_overlap < chunk_size:
+            raise ValueError("chunk_overlap must be nonnegative and smaller than chunk_size.")
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
 
-    def chunk(self, source_code: str, file_path: str) -> List[Chunk]:
+    def chunk(self, source_code: str, file_path: str) -> list[Chunk]:
         """
         Split source_code into fixed-size character windows.
         Overlap creates redundancy between adjacent chunks.
@@ -57,17 +56,17 @@ class FixedChunker(BaseChunker):
         if not source_code.strip():
             return []
 
-        chunks: List[Chunk] = []
+        chunks: list[Chunk] = []
         step = self.chunk_size - self.chunk_overlap
         start = 0
+        start_line = 1
         index = 0
 
         while start < len(source_code):
             end = min(start + self.chunk_size, len(source_code))
             window = source_code[start:end]
 
-            start_line = source_code[:start].count("\n") + 1
-            end_line = source_code[:end].count("\n") + 1
+            end_line = start_line + window.count("\n", 0, len(window) - 1)
 
             chunk_id = f"{file_path}::chunk_{index}"
             chunks.append(
@@ -90,6 +89,9 @@ class FixedChunker(BaseChunker):
                 )
             )
 
+            if end == len(source_code):
+                break
+            start_line += window.count("\n", 0, step)
             start += step
             index += 1
 

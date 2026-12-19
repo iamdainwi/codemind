@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, memo } from "react";
+import { use, useState, useRef, useEffect, useCallback, memo } from "react";
 import Link from "next/link";
 import { streamChat, clearChatHistory, getChatHistory } from "@/lib/api/chat";
 import { getRepo } from "@/lib/api/repos";
@@ -64,7 +64,13 @@ const MessageBubble = memo(function MessageBubble({
 });
 
 export default function ChatPage({ params }: Props) {
-  const [repoId, setRepoId] = useState<string | null>(null);
+  const { repoId } = use(params);
+  return <RepositoryChat key={repoId} repoId={repoId} />;
+}
+
+function RepositoryChat({ repoId }: { repoId: string }) {
+  const [historyBusy, setHistoryBusy] = useState(true);
+  const [historyError, setHistoryError] = useState("");
   const [repoDetail, setRepoDetail] = useState<RepoDetail | null>(null);
   const [messages, setMessages] = useState<(ChatMessage & { streaming?: boolean })[]>([]);
   const [input, setInput] = useState("");
@@ -73,18 +79,24 @@ export default function ChatPage({ params }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    params.then((p) => {
-      setRepoId(p.repoId);
-      // Fetch repo metadata
-      getRepo(p.repoId).then((res) => {
-        if (res.success && res.data) setRepoDetail(res.data);
-      });
-      // Fetch existing history
-      getChatHistory(p.repoId).then((res) => {
-        if (res.success && res.data) setMessages(res.data);
-      });
+    let active = true;
+    getRepo(repoId).then((res) => {
+      if (active && res.success && res.data) setRepoDetail(res.data);
+    }).catch(() => {
+      // The chat remains usable without optional repository metadata.
     });
-  }, [params]);
+    getChatHistory(repoId)
+      .then((res) => {
+        if (active && res.success && res.data) setMessages(res.data);
+      })
+      .catch(() => {
+        if (active) setHistoryError("Could not load chat history.");
+      })
+      .finally(() => {
+        if (active) setHistoryBusy(false);
+      });
+    return () => { active = false; };
+  }, [repoId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -93,7 +105,7 @@ export default function ChatPage({ params }: Props) {
   const handleSend = useCallback(
     async (textToSend?: string) => {
       const query = (textToSend || input).trim();
-      if (!query || streaming || !repoId) return;
+      if (!query || streaming || historyBusy) return;
 
       setInput("");
       setMessages((prev) => [...prev, { role: "human", content: query }]);
@@ -139,7 +151,7 @@ export default function ChatPage({ params }: Props) {
         });
       }
     },
-    [input, streaming, repoId]
+    [input, streaming, repoId, historyBusy]
   );
 
   function handleKey(e: React.KeyboardEvent) {
@@ -150,9 +162,17 @@ export default function ChatPage({ params }: Props) {
   }
 
   async function handleClear() {
-    if (!repoId) return;
-    await clearChatHistory(repoId);
-    setMessages([]);
+    if (streaming || historyBusy) return;
+    setHistoryBusy(true);
+    setHistoryError("");
+    try {
+      await clearChatHistory(repoId);
+      setMessages([]);
+    } catch {
+      setHistoryError("Could not clear chat history. Please retry.");
+    } finally {
+      setHistoryBusy(false);
+    }
   }
 
   const promptSuggestions = [
@@ -192,6 +212,7 @@ export default function ChatPage({ params }: Props) {
         <button
           id="clear-history-btn"
           onClick={handleClear}
+          disabled={streaming || historyBusy}
           title="Clear chat history"
           className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors px-2.5 py-1.5 rounded-lg hover:bg-muted/60 border border-border/60 font-mono"
         >
@@ -199,6 +220,10 @@ export default function ChatPage({ params }: Props) {
           <span>Clear History</span>
         </button>
       </header>
+
+      {historyError && (
+        <p role="alert" className="px-6 py-2 text-sm text-destructive">{historyError}</p>
+      )}
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
@@ -221,6 +246,7 @@ export default function ChatPage({ params }: Props) {
               {promptSuggestions.map((prompt, i) => (
                 <button
                   key={i}
+                  disabled={historyBusy || streaming}
                   onClick={() => handleSend(prompt)}
                   className="px-3.5 py-2 rounded-xl bg-card/60 hover:bg-card border border-border/70 hover:border-violet-500/40 text-left text-xs text-muted-foreground hover:text-foreground transition-all flex items-center justify-between group"
                 >
@@ -254,14 +280,14 @@ export default function ChatPage({ params }: Props) {
               onKeyDown={handleKey}
               placeholder="Ask a question about functions, classes, or architecture…"
               rows={1}
-              disabled={streaming}
+              disabled={streaming || historyBusy}
               className="flex-1 resize-none px-3 py-1.5 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none max-h-40 font-sans"
             />
 
             <button
               id="send-btn"
               onClick={() => handleSend()}
-              disabled={streaming || !input.trim()}
+              disabled={streaming || historyBusy || !input.trim()}
               className="size-8 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0 active:scale-[0.98] shadow-xs"
             >
               {streaming ? (

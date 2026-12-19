@@ -9,7 +9,7 @@ const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 /**
  * Stream chat tokens from the server via SSE.
  * Yields each token string as it arrives.
- * Caller is responsible for breaking the loop on [DONE].
+ * Only [DONE] marks a complete response.
  */
 export async function* streamChat(
   repoId: string,
@@ -26,30 +26,32 @@ export async function* streamChat(
     throw new Error(`Chat stream failed: ${response.status}`);
   }
 
-  const reader = response.body!.getReader();
+  if (!response.body) throw new Error("Missing chat stream.");
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("Chat stream ended before completion.");
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
 
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const data = line.slice(6).trim();
-      if (data === "[DONE]") return;
-      try {
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const data = line.slice(6).trim();
+        if (data === "[DONE]") return;
         const parsed = JSON.parse(data) as { token?: string; error?: string };
         if (parsed.error) throw new Error(parsed.error);
         if (parsed.token) yield parsed.token;
-      } catch {
-        // skip malformed lines
       }
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 }
 
@@ -57,12 +59,14 @@ export async function getChatHistory(repoId: string) {
   const res = await fetch(`${BASE}/api/v1/chat/${repoId}/history`, {
     credentials: "include",
   });
+  if (!res.ok) throw new Error(`Loading history failed (${res.status}).`);
   return res.json();
 }
 
 export async function clearChatHistory(repoId: string) {
-  await fetch(`${BASE}/api/v1/chat/${repoId}/history`, {
+  const res = await fetch(`${BASE}/api/v1/chat/${repoId}/history`, {
     method: "DELETE",
     credentials: "include",
   });
+  if (!res.ok) throw new Error(`Clearing history failed (${res.status}).`);
 }

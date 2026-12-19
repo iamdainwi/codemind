@@ -4,7 +4,7 @@ LangChain MongoDB-backed chat message history.
 Session ID: "{user_id}_{repo_id}" — one history per user+repo pair.
 Implements BaseChatMessageHistory using pymongo.
 """
-from typing import List
+
 import pymongo
 from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import (
@@ -12,6 +12,7 @@ from langchain_core.messages import (
     messages_from_dict,
     messages_to_dict,
 )
+
 from core.config import settings
 
 
@@ -33,31 +34,22 @@ class MongoDBChatMessageHistory(BaseChatMessageHistory):
         self._collection = self._client[database_name][collection_name]
 
     @property
-    def messages(self) -> List[BaseMessage]:
-        try:
-            doc = self._collection.find_one({"session_id": self.session_id})
-            if not doc or "messages" not in doc:
-                return []
-            return messages_from_dict(doc["messages"])
-        except Exception:
+    def messages(self) -> list[BaseMessage]:
+        doc = self._collection.find_one({"session_id": self.session_id})
+        if not doc or "messages" not in doc:
             return []
+        return messages_from_dict(doc["messages"])
 
     def add_message(self, message: BaseMessage) -> None:
-        try:
-            serialized = messages_to_dict([message])[0]
-            self._collection.update_one(
-                {"session_id": self.session_id},
-                {"$push": {"messages": serialized}},
-                upsert=True,
-            )
-        except Exception:
-            pass
+        serialized = messages_to_dict([message])[0]
+        self._collection.update_one(
+            {"session_id": self.session_id},
+            {"$push": {"messages": serialized}},
+            upsert=True,
+        )
 
     def clear(self) -> None:
-        try:
-            self._collection.delete_one({"session_id": self.session_id})
-        except Exception:
-            pass
+        self._collection.delete_one({"session_id": self.session_id})
 
 
 def get_message_history(user_id: str, repo_id: str) -> MongoDBChatMessageHistory:

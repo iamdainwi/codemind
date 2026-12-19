@@ -27,3 +27,18 @@ def test_fixed_chunker_chunk_ids():
     ids = [c.chunk_id for c in chunks]
     assert len(ids) == len(set(ids))
     assert all(cid.startswith("test.py::chunk_") for cid in ids)
+
+
+def test_stop_after_last_character_and_use_inclusive_lines():
+    chunker = FixedChunker(chunk_size=4, chunk_overlap=2)
+    chunks = chunker.chunk("abc\nde", "a.py")
+    assert [c.content for c in chunks] == ["abc\n", "c\nde"]
+    assert chunks[0].end_line == chunks[0].metadata["end_line"] == 1
+    assert chunks[1].end_line == 2
+
+
+def test_negative_overlap_would_skip_source():
+    import pytest
+
+    with pytest.raises(ValueError):
+        FixedChunker(chunk_size=4, chunk_overlap=-1)

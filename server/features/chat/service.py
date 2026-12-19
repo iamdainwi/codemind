@@ -3,18 +3,18 @@ features/chat/service.py
 RAG chain construction and SSE streaming logic.
 Uses LangChain with MongoDB-backed memory and ChromaDB retrieval.
 """
+import asyncio
 import json
 import logging
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.runnables import RunnablePassthrough
-from langchain_core.runnables.history import RunnableWithMessageHistory
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.runnables.history import RunnableWithMessageHistory
 
 from core.ollama import get_llm
-from features.chat.memory import get_message_history, clear_history
-from pipeline.retriever import retrieve, format_context
+from features.chat.memory import clear_history, get_message_history
+from pipeline.retriever import format_context, retrieve
 
 logger = logging.getLogger(__name__)
 
@@ -58,33 +58,32 @@ async def stream_rag_response(
         user_id: Used to scope chat history in MongoDB.
         k:       Number of chunks to retrieve (default 5).
     """
-    # Retrieve from the AST collection (primary/production strategy)
-    results = retrieve(query, repo_id, strategy="ast", k=k)
-    context = format_context(results)
-
-    llm = get_llm()
-    chain = _PROMPT | llm | StrOutputParser()
-
-    chain_with_history = RunnableWithMessageHistory(
-        chain,
-        lambda session_id: get_message_history(user_id, repo_id),
-        input_messages_key="question",
-        history_messages_key="history",
-    )
-
-    session_id = f"{user_id}_{repo_id}"
-
     try:
+        # Retrieve from the AST collection (primary/production strategy)
+        results = await asyncio.to_thread(retrieve, query, repo_id, strategy="ast", k=k)
+        context = format_context(results)
+
+        llm = get_llm()
+        chain = _PROMPT | llm | StrOutputParser()
+
+        chain_with_history = RunnableWithMessageHistory(
+            chain,
+            lambda session_id: get_message_history(user_id, repo_id),
+            input_messages_key="question",
+            history_messages_key="history",
+        )
+
+        session_id = f"{user_id}_{repo_id}"
+
         async for token in chain_with_history.astream(
             {"question": query, "context": context},
             config={"configurable": {"session_id": session_id}},
         ):
             yield f"data: {json.dumps({'token': token})}\n\n"
-    except Exception as exc:
-        logger.error("Streaming error for repo=%s user=%s: %s", repo_id, user_id, exc)
-        yield f"data: {json.dumps({'error': str(exc)})}\n\n"
-    finally:
-        yield "data: [DONE]\n\n"
+    except Exception:
+        logger.exception("Streaming error for repo=%s user=%s", repo_id, user_id)
+        yield 'data: {"error": "Could not generate a response. Please retry."}\n\n'
+    yield "data: [DONE]\n\n"
 
 
 def clear_chat_history(user_id: str, repo_id: str) -> None:
