@@ -1,26 +1,27 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, Space_Grotesk, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const sansFont = Plus_Jakarta_Sans({
+// Fonts are bundled so builds do not depend on reaching Google Fonts.
+const sansFont = localFont({
+  src: "./fonts/plus-jakarta-sans-latin-wght-normal.woff2",
   variable: "--font-sans",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["300", "400", "500", "600", "700", "800"],
+  weight: "200 800",
 });
 
-const headingFont = Space_Grotesk({
+const headingFont = localFont({
+  src: "./fonts/space-grotesk-latin-wght-normal.woff2",
   variable: "--font-heading",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["500", "600", "700"],
+  weight: "300 700",
 });
 
-const monoFont = JetBrains_Mono({
+const monoFont = localFont({
+  src: "./fonts/jetbrains-mono-latin-wght-normal.woff2",
   variable: "--font-mono",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500", "600", "700"],
+  weight: "100 800",
 });
 
 export const metadata: Metadata = {
