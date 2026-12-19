@@ -1,20 +1,17 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, memo } from "react";
 import Link from "next/link";
 import { streamChat, clearChatHistory, getChatHistory } from "@/lib/api/chat";
 import { getRepo } from "@/lib/api/repos";
 import type { ChatMessage, RepoDetail } from "@/types/api";
+import { MarkdownRenderer } from "@/components/chat/MarkdownRenderer";
 import {
   ArrowLeft,
   Send,
   Trash2,
   Terminal,
-  Cpu,
-  Layers,
   Sparkles,
-  Copy,
-  Check,
   Code2,
 } from "lucide-react";
 
@@ -22,65 +19,20 @@ interface Props {
   params: Promise<{ repoId: string }>;
 }
 
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <div className="my-2 rounded-xl border border-border/80 bg-zinc-950/80 overflow-hidden font-mono text-xs">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-zinc-900/60 text-muted-foreground">
-        <span className="text-[11px] font-medium">{lang || "code"}</span>
-        <button
-          onClick={handleCopy}
-          className="flex items-center gap-1 hover:text-foreground transition-colors text-[10px]"
-        >
-          {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
-          <span>{copied ? "Copied" : "Copy"}</span>
-        </button>
-      </div>
-      <pre className="p-3.5 overflow-x-auto text-zinc-100 leading-relaxed">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
-}
-
-function FormattedContent({ content }: { content: string }) {
-  // Simple parser to format ``` code blocks cleanly
-  const parts = content.split(/(```[\s\S]*?```)/g);
-
-  return (
-    <div className="space-y-2 text-xs leading-relaxed">
-      {parts.map((part, index) => {
-        if (part.startsWith("```") && part.endsWith("```")) {
-          const lines = part.slice(3, -3).trim().split("\n");
-          const firstLine = lines[0].trim();
-          const hasLang = /^[a-zA-Z0-9_-]+$/.test(firstLine);
-          const lang = hasLang ? firstLine : undefined;
-          const code = hasLang ? lines.slice(1).join("\n") : lines.join("\n");
-          return <CodeBlock key={index} code={code} lang={lang} />;
-        }
-        return (
-          <p key={index} className="whitespace-pre-wrap">
-            {part}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
-function MessageBubble({ msg }: { msg: ChatMessage & { streaming?: boolean } }) {
+const MessageBubble = memo(function MessageBubble({
+  msg,
+}: {
+  msg: ChatMessage & { streaming?: boolean };
+}) {
   const isHuman = msg.role === "human";
 
   return (
     <div className={`flex w-full ${isHuman ? "justify-end" : "justify-start"} my-2`}>
-      <div className={`flex gap-3 max-w-[82%] ${isHuman ? "flex-row-reverse" : "flex-row"}`}>
+      <div
+        className={`flex gap-3 max-w-[82%] min-w-0 ${
+          isHuman ? "flex-row-reverse" : "flex-row"
+        }`}
+      >
         {!isHuman ? (
           <div className="size-7 rounded-lg bg-gradient-to-br from-violet-600 to-cyan-500 flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5 shadow-xs">
             <Terminal className="size-3.5" />
@@ -92,24 +44,24 @@ function MessageBubble({ msg }: { msg: ChatMessage & { streaming?: boolean } }) 
         )}
 
         <div
-          className={`px-4 py-3 rounded-2xl transition-all shadow-xs ${
+          className={`px-4 py-3 rounded-2xl transition-all shadow-xs min-w-0 ${
             isHuman
               ? "bg-violet-600 text-white rounded-tr-xs"
               : "bg-card/70 border border-border/80 text-foreground rounded-tl-xs backdrop-blur-sm"
           }`}
         >
-          <FormattedContent content={msg.content} />
-          {msg.streaming && (
-            <span
-              className="inline-block size-2 rounded-full bg-violet-400 animate-pulse ml-1 align-middle"
-              aria-hidden="true"
-            />
+          {isHuman ? (
+            <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+              {msg.content}
+            </p>
+          ) : (
+            <MarkdownRenderer content={msg.content} isStreaming={msg.streaming} />
           )}
         </div>
       </div>
     </div>
   );
-}
+});
 
 export default function ChatPage({ params }: Props) {
   const [repoId, setRepoId] = useState<string | null>(null);

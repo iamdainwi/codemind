@@ -137,3 +137,12 @@
     font-feature-settings: "zero" 1;
   }
 }
+
+.markdown-body pre code.hljs {
+  padding: 0;
+  background: transparent;
+}
+
+.markdown-body .hljs {
+  background: transparent;
+}

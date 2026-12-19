@@ -29,7 +29,13 @@ export function MessageBubble({ msg }: MessageBubbleProps) {
             {isHuman ? "You" : "CodeMind (AST RAG)"}
           </span>
         </div>
-        <StreamingText content={msg.content} isStreaming={msg.streaming} />
+        {isHuman ? (
+          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+            {msg.content}
+          </p>
+        ) : (
+          <StreamingText content={msg.content} isStreaming={msg.streaming} />
+        )}
       </div>
     </div>
   );
